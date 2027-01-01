@@ -1,0 +1,11 @@
+bin/
+obj/
+stage/
+.vs/
+*.user
+*.log
+*.wav
+*.tmp
+engine/*.exe
+engine/*.onnx
+engine/*.tzf

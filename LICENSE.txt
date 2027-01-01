@@ -1,0 +1,16 @@
+TinyDictation
+Copyright (c) 2027 quazacotl. All rights reserved.
+
+Автор разрешает бесплатно устанавливать и использовать готовую программу
+TinyDictation. Собственный исходный код TinyDictation опубликован для
+ознакомления. Открытая лицензия на него не предоставляется.
+
+Компоненты сторонних авторов распространяются на условиях их собственных
+лицензий. Сведения о них приведены в каталоге licenses и в Jarvis-LICENSE.txt.
+
+Permission is granted to install and use the compiled TinyDictation application
+free of charge. The author's source code is published for inspection.
+No open-source license is granted for that code.
+
+Third-party components remain subject to their own licenses.
+See the licenses directory and Jarvis-LICENSE.txt.

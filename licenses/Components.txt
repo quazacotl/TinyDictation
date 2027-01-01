@@ -1,0 +1,18 @@
+TinyDictation uses these third-party components under their respective terms.
+
+TinyASR by dkaraush, modified by alesha-pro in tinyasr-server
+https://github.com/alesha-pro/tinyasr-server/tree/e6d20a9211f5d2f5fc8ae3e844d19c11f3d1cce3/crates/tinyasr
+Apache License 2.0, see TinyASR-NOTICE.txt and TinyASR-Apache-2.0.txt.
+
+TinyASR-RU-IT model by alesha-pro, Apache License 2.0
+https://huggingface.co/alesha-pro/TinyASR-RU-IT
+Silero VAD by Silero Team, MIT, see Silero-VAD.txt
+https://github.com/snakers4/silero-vad
+
+NAudio.Core and NAudio.WinMM 2.2.1, MIT, see NAudio.txt
+Core Audio interfaces adapted from Jarvis, see ../Jarvis-LICENSE.txt
+.NET 10.0.12, see DotNet.txt, WindowsDesktop.txt and DotNet-NOTICES.txt
+Rust standard library, see Rust-MIT.txt
+MinGW-w64 runtime and libgcc, see MinGW-runtime.txt, Libgcc-GPL3.txt
+and Libgcc-Exception.txt
+NSIS installer (zlib), see NSIS.txt

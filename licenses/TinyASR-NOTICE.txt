@@ -1,0 +1,7 @@
+tinyasr-server
+Copyright 2026 alesha-pro
+
+This product bundles a modified copy of TinyASR
+(https://github.com/dkaraush/tinyasr), licensed under the Apache License,
+Version 2.0. The copy lives in crates/tinyasr; every change made to it is
+recorded in patches/tinyasr-engine-v2.patch.
