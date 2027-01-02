@@ -39,8 +39,12 @@ partial class Dictation {
         // Подозрительный захват запрещает и вставку, и возврат в исходное окно.
         try{
             var stop=await CaptureField(h).WaitAsync(TimeSpan.FromMilliseconds(650));
-            if(!watch.Changed && stop.Pid==pid)return stop;
-        }catch(TimeoutException){ /* Адресат не подтверждён. */ }
+            if(!watch.Changed && stop.Pid==pid){
+                InputLog.Write($"capture {stop.Kind}");
+                return stop;
+            }
+            InputLog.Write("capture focus-event");
+        }catch(TimeoutException){InputLog.Write("capture timeout");}
         return new Field(h,pid,FieldKind.Unknown);
     }
 
@@ -57,16 +61,22 @@ partial class Dictation {
         bool caret=HasCaret(h.focus);
         return Task.Run(()=>{
             try{
-                var element=AutomationElement.FocusedElement;
-                if(element==null || element.Current.ProcessId!=pid || !element.Current.HasKeyboardFocus ||
-                    element.Current.IsOffscreen)return unknown;
-                var kind=Inspect(element,caret);
-                var id=string.Join(".",element.GetRuntimeId());
-                if(id.Length==0 || !element.Current.HasKeyboardFocus)return unknown;
-                if(element.Current.IsPassword)return unknown with {Kind=FieldKind.Protected};
-                return Target()==h?new Field(h,pid,kind,id):unknown;
-            }catch(Exception e) when(e is ElementNotAvailableException or InvalidOperationException
-                or COMException or UnauthorizedAccessException or NotSupportedException){return unknown;}
+                return ReadEditor("capture",()=>{
+                    if(Target()!=h)return unknown;
+                    var element=AutomationElement.FocusedElement;
+                    if(element==null || element.Current.ProcessId!=pid || !element.Current.HasKeyboardFocus)return unknown;
+                    if(element.Current.IsPassword)return unknown with {Kind=FieldKind.Protected};
+                    if(element.Current.IsOffscreen || !element.Current.IsEnabled)throw new EditorUnavailableException();
+                    var kind=Inspect(element,caret);
+                    var id=string.Join(".",element.GetRuntimeId());
+                    if(id.Length==0 || !element.Current.HasKeyboardFocus)return unknown;
+                    if(element.Current.IsPassword)return unknown with {Kind=FieldKind.Protected};
+                    return Target()==h?new Field(h,pid,kind,id):unknown;
+                });
+            }catch(Exception e) when(e is EditorUnavailableException or UnauthorizedAccessException or NotSupportedException){
+                InputLog.Write("capture failed",e);
+                return unknown;
+            }
         });
     }
 
@@ -93,13 +103,16 @@ partial class Dictation {
     async Task VerifyField(Field expected){
         if(!expected.Exists || Target()!=expected.Handles ||
             await CaptureField(expected.Handles).WaitAsync(TimeSpan.FromMilliseconds(650))!=expected ||
-            cancelled || Down(27) || Target()!=expected.Handles)
+            cancelled || Down(27) || Target()!=expected.Handles){
+            InputLog.Write("paste verification-failed");
             throw new IOException("Поле ввода изменилось");
+        }
     }
 
     async Task PasteDictation(string text){
         try{
             var stop=await stopField!.WaitAsync(TimeSpan.FromMilliseconds(650));
+            InputLog.Write($"paste target={stop.Kind}");
             if(stop.Kind is FieldKind.Unknown or FieldKind.Protected)
                 throw new IOException("Проверьте поле ввода");
             if(!timedOut && stop.Writable){

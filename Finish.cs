@@ -45,11 +45,14 @@ partial class Dictation {
                 return;
             }
             if(inline==null || inline.CanPaste){
+                InputLog.Write("finish paste");
                 await PasteDictation(result);
             }else{
                 var stop=await stopField!.WaitAsync(TimeSpan.FromMilliseconds(650));
                 if(!inline.Matches(stop) || !await inline.Replace(result,()=>cancelled)){
                     if(!cancelled){
+                        InputLog.Write(!inline.Matches(stop)?$"finish target-mismatch {stop.Kind}":
+                            inline.AtLimit?"finish limit":"finish draft-unconfirmed");
                         outcome=Outcome.Recover;
                         SavePhrase(result,inline.AtLimit?"Лимит поля":"Проверьте текст");
                     }
@@ -62,6 +65,7 @@ partial class Dictation {
         }catch(OperationCanceledException) when(cancelled){
             Notify("Диктовка отменена");
         }catch(Exception e){
+            InputLog.Write("finish failed",e);
             if(result.Length>0 && !cancelled){
                 outcome=Outcome.Recover;
                 SavePhrase(result,e is RestoreException?"Сбой буфера":"Сбой вставки");
@@ -97,6 +101,7 @@ partial class Dictation {
                 ReleaseKeys();
             }
             if(warning!=null)Notify(warning);
+            InputLog.Write($"end {outcome}");
             Completed?.Invoke(result.Length>0?result:status);
             if(exiting)Application.Exit();
         }

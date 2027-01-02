@@ -28,18 +28,28 @@ partial class Dictation {
             shortcut=DefaultChord;
             if(!Bind(keyboardId,shortcut))throw new Exception("Сочетание клавиш диктовки занято.");
         }
+        CreateMenu();
+        tray.MouseClick+=(_,e)=>{
+            if(e.Button==MouseButtons.Left && !tray.ContextMenuStrip!.Visible)
+                tray.ContextMenuStrip.Show(Cursor.Position);
+        };
+    }
+    void CreateMenu(){
         var menu=tray.ContextMenuStrip!;
-        menu.Items.Add(NameRust).Enabled=false;
-        menu.Items.Add("MX Master 3S · нижняя кнопка — диктовка").Enabled=false;
-        menu.Items.Add("Нажмите для начала и ещё раз для остановки").Enabled=false;
+        var title=new ToolStripMenuItem("TinyDictation"){Enabled=false,Font=new Font(menu.Font,FontStyle.Bold)};
+        var headingFont=title.Font;
+        title.Disposed+=(_,_)=>headingFont.Dispose();
+        menu.Items.Add(title);
+        menu.Items.Add("MX Master 3S · нижняя кнопка для диктовки").Enabled=false;
         menu.Items.Add(new ToolStripSeparator());
-        var edit=menu.Items.Add("");
+        var edit=new ToolStripMenuItem("Сочетание клавиш…");
+        menu.Items.Add(edit);
         var draft=new ToolStripMenuItem("Ввод во время речи"){CheckOnClick=true,Checked=inlineEnabled};
         draft.CheckedChanged+=(_,_)=>inlineEnabled=draft.Checked;
         menu.Items.Add(draft);
         void RefreshKeys(){
-            edit.Text="Диктовка…     "+LabelFor(shortcut);
-            tray.Text="Диктовка · "+LabelFor(shortcut);
+            edit.ShortcutKeyDisplayString=LabelFor(shortcut);
+            tray.Text="TinyDictation · "+LabelFor(shortcut);
         }
         RefreshKeys();
         menu.Opening+=(_,_)=>draft.Enabled=edit.Enabled=!busy&&!configuring;
@@ -68,35 +78,5 @@ partial class Dictation {
         UnregisterHotKey(Handle,old);
         keyboardId=other;shortcut=candidate;
         return true;
-    }
-    void KeyDialog(){
-        using var form=new Form{Text="Диктовка · сочетание клавиш",FormBorderStyle=FormBorderStyle.FixedDialog,
-            StartPosition=FormStartPosition.CenterScreen,MaximizeBox=false,MinimizeBox=false,TopMost=true,
-            AutoScaleMode=AutoScaleMode.Font,ClientSize=new Size(424,184),KeyPreview=true};
-        Keys next=shortcut;
-        var info=new Label{Left=16,Top=15,Width=395,Height=43,Text="Нажмите Ctrl или Alt вместе с буквой, цифрой, пробелом или F1–F12. Можно добавить Shift."};
-        var value=new Label{Left=16,Top=58,Width=390,Height=38,BorderStyle=BorderStyle.FixedSingle,TextAlign=ContentAlignment.MiddleCenter,Text=LabelFor(next)};
-        var warning=new Label{Left=16,Top=102,Width=396,Height=31,ForeColor=Color.Firebrick};
-        var reset=new Button{Left=16,Top=137,Width=148,Height=32,Text="По умолчанию"};
-        var save=new Button{Left=202,Top=137,Width=98,Height=32,Text="Сохранить"};
-        var cancel=new Button{Left=308,Top=137,Width=98,Height=32,Text="Отмена",DialogResult=DialogResult.Cancel};
-        form.Controls.AddRange([info,value,warning,reset,save,cancel]);form.CancelButton=cancel;
-        void Pick(Keys chord){
-            next=chord;value.Text=LabelFor(next);
-            save.Enabled=Valid(chord);
-            warning.Text=save.Enabled?"":"Это сочетание уже используется в TinyASR.";
-        }
-        save.Enabled=Valid(next);
-        reset.Click+=(_,_)=>Pick(DefaultChord);
-        form.KeyDown+=(_,e)=>{
-            if(e.KeyCode==Keys.Escape)return;
-            if(Valid(e.KeyData)){e.SuppressKeyPress=true;Pick(e.KeyData);}
-        };
-        save.Click+=(_,_)=>{
-            if(SaveShortcut(next))form.Close();
-            else warning.Text="Не удалось назначить. Попробуйте другое сочетание.";
-        };
-        hotkeyInDialog=Pick;
-        try{form.ShowDialog();}finally{hotkeyInDialog=null;}
     }
 }

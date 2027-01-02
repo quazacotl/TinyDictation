@@ -16,6 +16,8 @@ class Regression {
 partial class Dictation {
     internal static async Task<int> CheckRegression(string[] args){
         int failures=0;
+        var log=Path.GetTempFileName();
+        InputLog.FileName=log;
         void Check(string name,bool ok){
             Console.WriteLine($"{name} {(ok?"OK":"FAIL")}");
             if(!ok)failures++;
@@ -29,6 +31,34 @@ partial class Dictation {
             return new(field,"","");
         }
         var draft=Fresh();
+        await draft.Replace("Раз",()=>false);
+        Active.IsEnabled=false;
+        Check("Редактор временно недоступен",!await draft.Replace("Раз два",()=>false) &&
+            !draft.Blocked && Active.Sends==1);
+        Active.IsEnabled=true;
+        Check("Редактор снова доступен",await draft.Replace("Раз два",()=>false) &&
+            Active.Value=="Раз два" && Active.Sends==2);
+        draft=Fresh();
+        Active.AfterSend=()=>Active.BeforeRead=()=>{
+            Active.BeforeRead=null;
+            throw new ElementNotAvailableException();
+        };
+        Check("Сбой чтения после отправки без дубля",await draft.Replace("Раз",()=>false) &&
+            Active.Sends==1 && Active.Value=="Раз");
+        draft=Fresh();
+        Active.OnSelection=()=>{
+            Active.OnSelection=null;
+            throw new InvalidOperationException("Скрытый текст редактора");
+        };
+        Check("Сбой чтения перед отправкой",await draft.Replace("Раз",()=>false) && Active.Sends==1);
+        draft=Fresh();
+        Active.OnSelection=()=>{
+            Active=new(){Id=42};
+            throw new ElementNotAvailableException();
+        };
+        Check("Смена редактора между попытками чтения",!await draft.Replace("Раз",()=>false) &&
+            !draft.Touched && Active.Sends==0 && Active.Value=="");
+        draft=Fresh();
         Active.Id=2;
         await draft.Replace("Пример",()=>false);
         Check("A → B до отправки",!draft.Touched && Active.Sends==0 && draft.CanPaste);
@@ -42,6 +72,17 @@ partial class Dictation {
         await draft.Replace("Пример",()=>false);
         Active.Id=2;
         Check("A → B после отправки",!await draft.Replace("Пример.",()=>false) && draft.Touched && Active.Sends==1);
+        Active.Id=1;
+        Check("A → панель → A: завершение в исходном поле",
+            await draft.Replace("Пример.",()=>false) && Active.Value=="Пример." && Active.Sends==2);
+        draft=Fresh();
+        await draft.Replace("Пример",()=>false);
+        Active.Id=2;
+        await draft.Replace("Пример текста",()=>false);
+        Active.Id=1;
+        Active.Pos=0;
+        Check("После возврата каретка смещена",!await draft.Replace("Пример текста",()=>false) &&
+            Active.Value=="Пример" && Active.Sends==1);
         draft=Fresh();
         Active.BeforeRead=()=>{if(Active.FocusChecks==3)Active.IsPassword=true;};
         await draft.Replace("Фокус",()=>false);
@@ -127,6 +168,12 @@ partial class Dictation {
                 ok && Active.Value==final && Active.Pos==final.Length && Active.Length==0 && Active.Keys==4*n);
         }
         await CheckSessions(Check,args);
+        InputLog.FileName=null;
+        string events=File.ReadAllText(log);
+        File.Delete(log);
+        Check("Диагностика без текста",events.Contains("confirmation retry") &&
+            events.Contains("before-send retry") && !events.Contains("Скрытый текст редактора") &&
+            !events.Contains("Раз") && !events.Contains("Пример"));
         return failures;
     }
 }

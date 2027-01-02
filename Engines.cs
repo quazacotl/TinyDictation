@@ -13,7 +13,7 @@ partial class Dictation {
         using var bitmap=new Bitmap(64,64);
         using var g=Graphics.FromImage(bitmap);
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var bg=new SolidBrush(Color.FromArgb(36,32,42));
+        using var bg=new SolidBrush(TrayAppearance.Surface);
         g.FillEllipse(bg,0,0,64,64);
         using var pen=new Pen(accent,6){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round};
         int[] heights=[6,12,18,10,5];

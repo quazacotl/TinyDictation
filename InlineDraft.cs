@@ -47,23 +47,32 @@ partial class Dictation {
         public bool Touched=>delivery!=Delivery.None;
         public bool CanPaste=>delivery==Delivery.None;
         public bool Blocked=>blocked;
+        public volatile bool Away;
         public bool AtLimit {get;private set;}
         public bool Matches(Field stop)=>field==stop;
         public static bool Modified()=>Down(16)||Down(17)||Down(18)||Down(91)||Down(92)||Down(1);
 
         record Snapshot(TextPatternRange Range,string Text,int Position,string Selected);
 
+        sealed class FocusLostException : IOException {}
+
         static AutomationElement Focused(Field field){
-            if(Target()!=field.Handles || !field.Exists)throw new IOException();
+            if(!field.Exists)throw new IOException();
+            if(Target()!=field.Handles)throw new FocusLostException();
             var e=AutomationElement.FocusedElement;
+            if(e==null)throw new FocusLostException();
             var info=e.Current;
-            if(info.ProcessId!=field.Pid || !info.HasKeyboardFocus || info.IsPassword ||
-                !info.IsEnabled || info.IsOffscreen ||
-                string.Join(".",e.GetRuntimeId())!=field.Id)throw new IOException();
+            if(info.ProcessId!=field.Pid || !info.HasKeyboardFocus ||
+                string.Join(".",e.GetRuntimeId())!=field.Id)throw new FocusLostException();
+            if(info.IsPassword)throw new IOException();
+            if(!info.IsEnabled || info.IsOffscreen)throw new EditorUnavailableException();
             return e;
         }
 
-        static Snapshot Read(Field field,int expectedPos=0,bool beforeSend=false){
+        static Snapshot Read(Field field,int expectedPos=0,bool beforeSend=false)=>
+            ReadEditor(beforeSend?"before-send":"snapshot",()=>ReadOnce(field,expectedPos,beforeSend));
+
+        static Snapshot ReadOnce(Field field,int expectedPos,bool beforeSend){
             var e=Focused(field);
             var pattern=(TextPattern)e.GetCurrentPattern(TextPattern.Pattern);
             // Проверяем ID перед получением актуальных диапазонов.
@@ -71,10 +80,10 @@ partial class Dictation {
             var range=pattern.DocumentRange;
             if(range.GetAttributeValue(TextPattern.IsReadOnlyAttribute) is not false ||
                 e.TryGetCurrentPattern(ValuePattern.Pattern,out var value) && ((ValuePattern)value).Current.IsReadOnly)
-                throw new IOException();
+                throw new EditorUnavailableException();
             var selection=pattern.GetSelection().Single();
             string text=range.GetText(8193);
-            if(text.Length>8192)throw new IOException();
+            if(text.Length>8192){InputLog.Write("snapshot too-long");throw new IOException();}
             // Проверяем всю строку. Для координаты достаточно более короткой
             // части до или после начала выделения (в единицах UTF-16).
             var side=range.Clone();
@@ -86,7 +95,7 @@ partial class Dictation {
             if(pos==0 && e.Current.FrameworkId=="Chrome" && (text=="\n" || text=="\uFFFC") &&
                 (value==null || ((ValuePattern)value).Current.Value is "" or "\n"))text="";
             if(pos<0 || pos>text.Length || text.Any(char.IsControl) ||
-                Target()!=field.Handles)throw new IOException();
+                Target()!=field.Handles){InputLog.Write("snapshot invalid-range");throw new IOException();}
             string selected=selection.GetText(8193);
             if(beforeSend){
                 // Старый диапазон может оставаться доступным после перехода
@@ -118,13 +127,16 @@ partial class Dictation {
                 var field=await capture.ConfigureAwait(false);
                 if(field.Kind!=FieldKind.Editor || field.Handles!=handles)return null;
                 return await Task.Run(()=>{
-                    var e=AutomationElement.FocusedElement;
-                    if(!SupportedEditor(e) || string.Join(".",e.GetRuntimeId())!=field.Id)return null;
+                    if(!ReadEditor("open",()=>SupportedEditor(Focused(field)))){
+                        InputLog.Write("preview unsupported-editor");
+                        return null;
+                    }
                     var s=Read(field);
-                    if(s.Selected.Length!=0)return null;
+                    if(s.Selected.Length!=0){InputLog.Write("preview selection");return null;}
+                    InputLog.Write("preview inline");
                     return new InlineDraft(field,s.Text[..s.Position],s.Text[s.Position..]);
                 }).ConfigureAwait(false);
-            }catch(Exception){return null;} // Недоступный редактор остаётся на обычной вставке.
+            }catch(Exception e){InputLog.Write("preview unavailable",e);return null;}
         }
 
         internal static string Wrap(string left,string words,string right){
@@ -148,6 +160,7 @@ partial class Dictation {
                 return await Task.Run(()=>Write(next,stop,token)).WaitAsync(token);
             }catch(OperationCanceledException){
                 lock(gate)blocked=true;
+                InputLog.Write($"write timeout delivery={delivery}");
                 return false;
             }
         }
@@ -216,8 +229,10 @@ partial class Dictation {
                     new(){type=1,ch=c,flags=6}}).ToArray();
             bool moved=s!=null && (pos!=s.Position || remove!=0);
             var current=moved?SelectRange(s!,pos,remove,token,stop):Read(field,pos,beforeSend:true);
-            if(current.Text!=text || current.Position!=pos || current.Selected.Length!=remove)
+            if(current.Text!=text || current.Position!=pos || current.Selected.Length!=remove){
+                InputLog.Write(current.Text!=text?"before-send text-changed":"before-send caret-changed");
                 throw new IOException();
+            }
             if(stop()){
                 // Перед Esc успели только выделить диапазон. Снимаем строго
                 // собственное выделение, чтобы отмена смогла удалить черновик.
@@ -241,12 +256,19 @@ partial class Dictation {
             for(int i=0;Environment.TickCount64<deadline;i++){
                 token.ThrowIfCancellationRequested();
                 if(i!=0)Thread.Sleep(25);
-                var after=Read(field,pos+add.Length);
+                Snapshot after;
+                try{after=ReadOnce(field,pos+add.Length,false);}
+                catch(Exception e) when(TemporaryReadError(e)){
+                    if(i==0)InputLog.Write("confirmation retry",e);
+                    continue;
+                }
                 if(after.Text==expected && after.Position==pos+add.Length && after.Selected.Length==0){
                     delivery=Delivery.Confirmed;
+                    if(i>0)InputLog.Write("confirmation recovered");
                     return after;
                 }
             }
+            InputLog.Write("confirmation timeout");
             throw new IOException();
         }
 
@@ -259,11 +281,14 @@ partial class Dictation {
                 if(next.Length>shown.Length && next.StartsWith(shown,StringComparison.Ordinal)){
                     // Позиция дописывания известна. Полный снимок нужен один раз,
                     // когда пакет уже готов к отправке.
-                    Focused(field);
+                    ReadEditor("focus",()=>Focused(field));
                 }else{
                     s=Read(field,left.Length+shown.Length);
-                    if(!Intact(left,shown,right,s.Text,s.Position,s.Selected))throw new IOException();
-                    if(next==shown)return true;
+                    if(!Intact(left,shown,right,s.Text,s.Position,s.Selected)){
+                        InputLog.Write(s.Text!=left+shown+right?"draft text-changed":"draft caret-changed");
+                        throw new IOException();
+                    }
+                    if(next==shown){Away=false;return true;}
                 }
                 if(token.IsCancellationRequested || stop() || Modified())return false;
                 while(shown!=next){
@@ -274,11 +299,19 @@ partial class Dictation {
                 }
                 if(s!=null && s.Position!=left.Length+shown.Length)
                     SelectRange(s,left.Length+shown.Length,0,token,()=>false);
+                Away=false;
                 return shown==next;
+            }catch(Exception e) when((e is FocusLostException or EditorUnavailableException) && delivery!=Delivery.Pending){
+                // Пока отправка не началась, можно дождаться возврата. Следующая
+                // попытка заново проверит поле, весь текст, каретку и выделение.
+                if(!Away)InputLog.Write("draft suspended",e);
+                Away=true;
+                return false;
             }catch(OperationCanceledException) when(!token.IsCancellationRequested && delivery!=Delivery.Pending){
                 return false;
-            }catch(Exception){
+            }catch(Exception e){
                 lock(gate)blocked=true;
+                InputLog.Write($"draft blocked delivery={delivery}",e);
                 return false;
             }
         }

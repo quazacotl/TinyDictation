@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 
 partial class Dictation {
     [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(nint hwnd,nint screen,ref Point pos,ref Size size,nint src,ref Point origin,int key,ref int blend,int flags);
+    [DllImport("user32.dll")] static extern int SetWindowLong(nint hwnd,int index,int value);
     [DllImport("gdi32.dll")] static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32.dll")] static extern nint SelectObject(nint dc,nint obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(nint obj);
@@ -20,7 +21,7 @@ partial class Dictation {
     PanelMode mode;
     float width,height;
     Point panelPos;
-    static readonly Color accent=Color.FromArgb(244,114,182);
+    static readonly Color accent=TrayAppearance.Accent;
 
     // Уровень звука из тех же 16-битных отсчётов, которые получает распознаватель.
     internal void MeasureAudio(ReadOnlySpan<byte> data)=>MeasureAudio(data,live);
@@ -40,10 +41,16 @@ partial class Dictation {
         if(live?.Unavailable==true || anchor==null || Native.Target()!=target)return PanelMode.Preview;
         // До ответа UI Automation показываем значок, чтобы панель не мигала.
         if(!anchor.IsCompleted)return now-start<650?PanelMode.Wave:PanelMode.Preview;
-        return anchor.IsCompletedSuccessfully && anchor.Result is {Blocked:false,AtLimit:false}
+        return anchor.IsCompletedSuccessfully && anchor.Result is {Blocked:false,AtLimit:false,Away:false}
             ? PanelMode.Wave : PanelMode.Preview;
     }
     void PlacePanel(Rectangle a){
+        // Щелчок по волне не должен попадать в заголовок или вкладку под ней.
+        // Большая панель по-прежнему пропускает мышь. WS_EX_NOACTIVATE сохраняется.
+        const int exStyle=-20, transparent=0x20;
+        int style=GetWindowLong(Handle,exStyle);
+        int desired=mode==PanelMode.Wave?style&~transparent:style|transparent;
+        if(style!=desired)SetWindowLong(Handle,exStyle,desired);
         if(a.Width<=16 || a.Height<=0)a=SystemInformation.WorkingArea;
         if(hideAt==0||a!=panelArea)Native.SetWindowPos(Handle,-1,a.Left+a.Width/2,a.Bottom-150,1,1,0x10|0x200);
         panelArea=a;
@@ -51,12 +58,17 @@ partial class Dictation {
         (width,height)=mode switch {
             PanelMode.Wave=>(48f,32f),
             PanelMode.Preview=>(576f,122f),
-            _=>(340f,56f)
+            _=>(NoticeWidth(),56f)
         };
         scale=Math.Min(scale,(a.Width-16)/width);
         panelSize=new Size((int)Math.Round(width*scale),(int)Math.Round(height*scale));
         int y=mode==PanelMode.Wave?a.Top+(int)(8*scale):a.Bottom-panelSize.Height-(int)(64*scale);
         panelPos=new Point(a.Left+(a.Width-panelSize.Width)/2,y);
+    }
+    float NoticeWidth(){
+        using var font=new Font("Segoe UI Semibold",14,GraphicsUnit.Pixel);
+        int length=TextRenderer.MeasureText(status,font,Size.Empty,TextFormatFlags.NoPrefix).Width;
+        return Math.Clamp(length+84,240,576);
     }
     void Status(string text,bool live=false){
         status=text;
@@ -112,10 +124,10 @@ partial class Dictation {
             shape.AddArc(width-d-.6f,height-d-.6f,d,d,0,90);
             shape.AddArc(.6f,height-d-.6f,d,d,90,90);
             shape.CloseFigure();
-            using var tint=new LinearGradientBrush(new Point(0,0),new Point(0,(int)height),Color.FromArgb(249,45,43,52),Color.FromArgb(252,22,21,27));
+            using var tint=new LinearGradientBrush(new Point(0,0),new Point(0,(int)height),Color.FromArgb(249,39,48,62),Color.FromArgb(252,TrayAppearance.Surface));
             using var rim=new Pen(Color.FromArgb(82,255,255,255),1);
             g.FillPath(tint,shape);g.DrawPath(rim,shape);
-            var color=wave && !recording?Color.FromArgb(188,180,208):accent;
+            var color=wave && !recording?TrayAppearance.Muted:accent;
             using var stroke=new Pen(color,preview?2.8f:3.5f){StartCap=LineCap.Round,EndCap=LineCap.Round};
             float cy=preview?22:height/2;
             for(int i=0;i<5;i++){
@@ -134,13 +146,15 @@ partial class Dictation {
     }
     void DrawText(Graphics g,Font body,Pen rim,long now){
         using var font=new Font("Segoe UI Semibold",mode==PanelMode.Preview?13:14,GraphicsUnit.Pixel);
-        using var muted=new SolidBrush(Color.FromArgb(225,219,215,226));
+        using var muted=new SolidBrush(TrayAppearance.Muted);
         using var format=new StringFormat{LineAlignment=StringAlignment.Center,Trimming=StringTrimming.EllipsisCharacter,FormatFlags=StringFormatFlags.NoWrap};
         if(mode==PanelMode.Notice){
-            g.DrawString(status,font,Brushes.White,new RectangleF(58,0,266,56),format);
+            g.DrawString(status,font,Brushes.White,new RectangleF(58,0,width-76,56),format);
         }else{
-            string heading=recording?(live?.Unavailable==true?"Без предпросмотра":NameRust):status;
-            if(recording)
+            string heading=recording?(live?.Unavailable==true?"Без предпросмотра":"TinyDictation"):status;
+            if(recording && inline?.Touched==true && (inline.Away || Native.Target()!=target))
+                heading="Вернитесь в исходное поле для завершения";
+            else if(recording)
                 heading+=enterBound?"   ·   Enter — вставить":"   ·   Enter недоступен";
             g.DrawString(heading,font,muted,new RectangleF(55,0,350,44),format);
             format.Alignment=StringAlignment.Center;

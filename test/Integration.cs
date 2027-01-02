@@ -35,6 +35,35 @@ partial class Dictation {
         await End();
         check("TinyASR → B",result.Length>10 && Active.Value==result && Active.Sends==1);
         string expected=Active.Value;
+        draft=await Begin();
+        await draft.Replace(expected[..3],()=>false);
+        Active.BeforeRead=()=>{
+            Active.BeforeRead=null;
+            throw new System.Windows.Automation.ElementNotAvailableException();
+        };
+        panel.recovery="";
+        await End();
+        check("Сбой UIA при остановке",Active.Value==expected && panel.recovery=="");
+        draft=await Begin();
+        panel.Status("Говорите",true);
+        check("Волна не пропускает клик и не активируется",
+            (GetWindowLong(panel.Handle,-20)&0x08000020)==0x08000000);
+        await draft.Replace("Начало",()=>false);
+        var editor=Active;
+        Active=new(){Id=42};
+        await draft.Replace("Начало фразы",()=>false);
+        check("Панель без ввода",Active.Sends==0 && panel.recording &&
+            panel.RecordingMode(Environment.TickCount64)==PanelMode.Preview);
+        panel.nextRaise=0;
+        panel.Animate();
+        check("Предпросмотр пропускает клики",(GetWindowLong(panel.Handle,-20)&0x20)!=0);
+        Active=editor;
+        panel.recovery="";
+        var hotkey=Message.Create(panel.Handle,0x312,panel.keyboardId,0);
+        panel.WndProc(ref hotkey);
+        await panel.completion.WaitAsync(TimeSpan.FromSeconds(10));
+        check("Возврат и остановка горячей клавишей",!panel.recording && !panel.busy &&
+            Active.Value==expected && panel.recovery=="" && Native.Bound.Count==0);
         panel.inlineEnabled=false;
         foreach(bool switchField in new[]{false,true}){
             Active=new();

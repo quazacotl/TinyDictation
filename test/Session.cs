@@ -43,6 +43,7 @@ partial class Dictation {
     static async Task CheckSessions(Action<string,bool> check,string[] args){
         using var panel=new Dictation(null,registerKeys:false);
         Native.Window=panel.Handle;
+        CheckShortcutLayout(panel,check);
         int completed=0;
         panel.Completed=_=>completed++;
         async Task Idle(){

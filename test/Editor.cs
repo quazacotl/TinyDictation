@@ -53,7 +53,7 @@ namespace System.Windows.Automation {
         public bool IsPassword,Ignore;
         public Action? BeforeRead,AfterSend,OnText,OnSelection;
         public AutomationElement Current=>this;
-        public bool IsEnabled=>true;
+        public bool IsEnabled=true;
         public bool HasKeyboardFocus=>Active==this;
         public bool IsOffscreen=>false;
         public int ProcessId=>Environment.ProcessId;
